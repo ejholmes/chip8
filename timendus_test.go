@@ -3,25 +3,17 @@ package chip8
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
-// Timendus CHIP-8 test suite ROMs are GPLv3
-// (https://github.com/Timendus/chip8-test-suite/blob/v4.3/LICENSE).
-// This package is BSD, so the ROMs are not vendored. Tests download pinned
-// release v4.3, check SHA-256, and skip when that download fails.
-const timendusRelease = "https://github.com/Timendus/chip8-test-suite/releases/download/v4.3/"
+// ROMs live in testdata/timendus. They are unmodified GPLv3 test data from
+// Timendus chip8-test-suite v4.3 and are not linked into the emulator.
 
 // updateGoldens rewrites testdata/golden for ROMs that match the passing
 // screen. Known failures are left alone so a broken framebuffer cannot
@@ -109,6 +101,7 @@ type timendusROM struct {
 	sum     string
 	seed    int // -1 leaves 0x1FF alone; Timendus reads that byte as the platform
 	failure string
+	skip    string // set when the ROM cannot be driven; the file is still checksummed
 }
 
 func TestTimendus(t *testing.T) {
@@ -155,22 +148,22 @@ func TestTimendus(t *testing.T) {
 			failure: "VF reset, memory, display wait, and clipping show a cross (expected on) and shifting shows a cross (expected off): 8xy1/2/3 do not clear VF, Fx55/Fx65 leave I alone, the delay timer counts down every instruction, Dxyn sets VF when the pixel is already on even if the sprite bit is 0, sprites wrap, and shifts use Vx",
 		},
 		{
-			name:    "6-keypad.ch8",
-			failure: "Ex9E and ExA1 block waiting for a key event, so a non-blocking keypad that reports no key cannot drive the keypad ROM",
+			name: "6-keypad.ch8",
+			sum:  "1a5c9be7ac738cfbd25a5c38ff8fe21be7b1d1762c86884dbe50eba83ab29617",
+			seed: -1,
+			// Checked in, but not executed: Ex9E/ExA1 block on a key event.
+			skip: "Ex9E and ExA1 block waiting for a key event, so a non-blocking keypad that reports no key cannot drive the keypad ROM",
 		},
 	}
 
 	for _, rom := range roms {
 		t.Run(rom.name, func(t *testing.T) {
-			if rom.sum == "" {
-				t.Skip(rom.failure)
-			}
-			prog, err := fetchTimendus(rom.name, rom.sum)
+			prog, err := readTimendus(rom.name, rom.sum)
 			if err != nil {
-				if errors.Is(err, errTimendusOffline) {
-					t.Skip(err.Error())
-				}
 				t.Fatal(err)
+			}
+			if rom.skip != "" {
+				t.Skip(rom.skip)
 			}
 			got, settled := runHeadless(prog, rom.seed)
 			if !settled {
@@ -215,52 +208,14 @@ func TestHeadlessUnknownOpcodeDoesNotHang(t *testing.T) {
 	}
 }
 
-var (
-	romCacheMu sync.Mutex
-	romCache   = map[string][]byte{}
-)
-
-var errTimendusOffline = errors.New("offline")
-
-func fetchTimendus(name, sum string) ([]byte, error) {
-	romCacheMu.Lock()
-	defer romCacheMu.Unlock()
-	if b, ok := romCache[name]; ok {
-		return b, nil
-	}
-	dir := filepath.Join(os.TempDir(), "chip8-timendus-v4.3")
-	path := filepath.Join(dir, name)
-	if b, err := os.ReadFile(path); err == nil && checksum(b) == sum {
-		romCache[name] = b
-		return b, nil
-	}
-	u, err := url.JoinPath(timendusRelease, name)
+func readTimendus(name, sum string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join("testdata", "timendus", name))
 	if err != nil {
 		return nil, err
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Get(u)
-	if err != nil {
-		return nil, fmt.Errorf("%w: could not fetch %s: %v", errTimendusOffline, name, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode >= 500 {
-			return nil, fmt.Errorf("%w: fetching %s: %s", errTimendusOffline, name, resp.Status)
-		}
-		return nil, fmt.Errorf("fetching %s: %s", name, resp.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("%w: reading %s: %v", errTimendusOffline, name, err)
 	}
 	if checksum(b) != sum {
 		return nil, fmt.Errorf("checksum mismatch for %s", name)
 	}
-	if err := os.MkdirAll(dir, 0o755); err == nil {
-		_ = os.WriteFile(path, b, 0o644)
-	}
-	romCache[name] = b
 	return b, nil
 }
 
