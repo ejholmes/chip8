@@ -210,8 +210,6 @@ func (c *CPU) Run() error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // Stop stops the CPU from executing.
