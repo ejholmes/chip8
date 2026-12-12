@@ -43,6 +43,11 @@ func (d *textDisplay) Render(g *chip8.Graphics) error {
 
 // runROM runs until the program halts on a self-jump or asks for a key.
 func runROM(rom []byte, seed int) (string, error) {
+	// Ten instructions per 60 Hz tick is about 600 Hz, a realistic CHIP-8
+	// instruction rate. The feeder sends that fixed ratio, so the run does
+	// not use the wall clock.
+	const instructionsPerTick = 10
+
 	cpu, err := chip8.NewCPU(nil)
 	if err != nil {
 		return "", err
@@ -51,15 +56,38 @@ func runROM(rom []byte, seed int) (string, error) {
 	cpu.Display = disp
 	cpu.Keypad = noKey{}
 	clk := make(chan time.Time)
-	close(clk)
+	tmr := make(chan time.Time)
 	cpu.Clock = clk
+	cpu.Timer = tmr
 	if _, err := cpu.LoadBytes(rom); err != nil {
 		return "", err
 	}
 	if seed >= 0 {
 		cpu.Memory[0x1FF] = byte(seed)
 	}
+
+	done := make(chan struct{})
+	go func() {
+		n := 0
+		for {
+			select {
+			case <-done:
+				return
+			case clk <- time.Time{}:
+			}
+			n++
+			if n%instructionsPerTick != 0 {
+				continue
+			}
+			select {
+			case <-done:
+				return
+			case tmr <- time.Time{}:
+			}
+		}
+	}()
 	err = cpu.Run()
+	close(done)
 	if err != nil && err != chip8.ErrHalted {
 		return "", err
 	}
@@ -83,7 +111,7 @@ func TestTimendus(t *testing.T) {
 		{
 			name:    "3-corax+.ch8",
 			seed:    -1,
-			failure: "DT shows a cross because the delay timer counts down every instruction",
+			failure: "CX shows a cross because Cxkk adds the random byte instead of ANDing it with kk",
 		},
 		{
 			name:    "4-flags.ch8",
@@ -93,7 +121,7 @@ func TestTimendus(t *testing.T) {
 		{
 			name:    "5-quirks.ch8",
 			seed:    1,
-			failure: "VF reset, memory, display wait, and clipping show a cross (expected on) and shifting shows a cross (expected off): 8xy1/2/3 do not clear VF, Fx55/Fx65 leave I alone, the delay timer counts down every instruction, Dxyn sets VF when the pixel is already on even if the sprite bit is 0, sprites wrap, and shifts use Vx",
+			failure: "VF reset, memory, and clipping show a cross (expected on) and shifting shows a cross (expected off): 8xy1/2/3 do not clear VF, Fx55/Fx65 leave I alone, Dxyn sets VF when the pixel is already on even if the sprite bit is 0, sprites wrap, and shifts use Vx",
 		},
 		{
 			name: "6-keypad.ch8",

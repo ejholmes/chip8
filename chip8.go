@@ -105,9 +105,13 @@ type CPU struct {
 	// Stack pointer.
 	SP byte
 
-	// The CHIP-8 timers count down at 60 Hz, so we slow down the cpu clock
-	// to only execute 60 opcodes per second.
+	// Clock is the instruction clock. Run calls Step on each receive.
+	// Options.ClockSpeed sets how often it fires.
 	Clock <-chan time.Time
+
+	// Timer fires at 60 Hz. Run calls Tick on each receive so the delay
+	// and sound timers count down independently of Clock.
+	Timer <-chan time.Time
 
 	// Delay timer.
 	DT byte
@@ -143,6 +147,7 @@ func NewCPU(options *Options) (*CPU, error) {
 	c := &CPU{
 		PC:    0x200,
 		Clock: time.Tick(time.Second / options.ClockSpeed),
+		Timer: time.Tick(time.Second / 60),
 		stop:  make(chan struct{}),
 	}
 
@@ -173,6 +178,17 @@ func (c *CPU) init() error {
 	return nil
 }
 
+// Tick decrements the delay and sound timers by one. A timer at zero
+// stays at zero.
+func (c *CPU) Tick() {
+	if c.DT > 0 {
+		c.DT--
+	}
+	if c.ST > 0 {
+		c.ST--
+	}
+}
+
 // Step runs a single CPU cycle.
 func (c *CPU) Step() (uint16, error) {
 	// Decode the opcode.
@@ -185,14 +201,6 @@ func (c *CPU) Step() (uint16, error) {
 		return op, err
 	}
 
-	if c.DT > 0 {
-		c.DT--
-	}
-
-	if c.ST > 0 {
-		c.ST--
-	}
-
 	return op, nil
 }
 
@@ -203,6 +211,8 @@ func (c *CPU) Run() error {
 		select {
 		case <-c.stop:
 			return nil
+		case <-c.Timer:
+			c.Tick()
 		case <-c.Clock:
 			_, err := c.Step()
 			if err != nil {

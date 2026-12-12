@@ -604,12 +604,35 @@ func TestCPU_Step(t *testing.T) {
 	c, _ := NewCPU(nil)
 	c.Memory[0x200] = 0xA1
 	c.Memory[0x201] = 0x00
+	c.DT = 4
+	c.ST = 4
 
 	if _, err := c.Step(); err != nil {
 		t.Fatal(err)
 	}
 
 	checkHex(t, "PC", c.PC, 0x202)
+	// Timers count down on Tick, not once per instruction.
+	checkHex(t, "DT", c.DT, 4)
+	checkHex(t, "ST", c.ST, 4)
+}
+
+func TestCPU_Tick(t *testing.T) {
+	c := newCPU(t)
+	c.DT = 2
+	c.ST = 1
+
+	c.Tick()
+	checkHex(t, "DT", c.DT, 1)
+	checkHex(t, "ST", c.ST, 0)
+
+	c.Tick()
+	checkHex(t, "DT", c.DT, 0)
+	checkHex(t, "ST", c.ST, 0)
+
+	c.Tick()
+	checkHex(t, "DT", c.DT, 0)
+	checkHex(t, "ST", c.ST, 0)
 }
 
 func TestCPU_HaltOnSelfJump(t *testing.T) {
