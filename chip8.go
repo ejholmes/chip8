@@ -129,7 +129,7 @@ type CPU struct {
 	// zero value is the DefaultLogger.
 	Logger *log.Logger
 
-	// randByte returns a random value between 0 and 255 for Cxkk. NewCPU
+	// randByte returns a random value from 0 to 255 for Cxkk. NewCPU
 	// sets the default. Tests replace it.
 	randByte func() byte
 
@@ -915,7 +915,7 @@ func (e *UnknownOpcode) Error() string {
 	return fmt.Sprintf("chip8: unknown opcode: 0x%04X", e.Opcode)
 }
 
-// defaultRandByte returns a random value between 0 and 255.
+// defaultRandByte returns a random value from 0 to 255.
 func defaultRandByte() byte {
-	return byte(rand.New(rand.NewSource(time.Now().UnixNano())).Intn(255))
+	return byte(rand.Intn(256))
 }
