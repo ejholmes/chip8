@@ -50,10 +50,19 @@ type keyPress struct {
 }
 
 func NewTermboxKeypad() *TermboxKeypad {
-	k := &TermboxKeypad{events: make(chan keyPress, 16)}
+	k := &TermboxKeypad{events: make(chan keyPress)}
 	go k.poll()
 	return k
 }
+
+var keyMap = map[rune]byte{
+	'1': 0x01, '2': 0x02, '3': 0x03, '4': 0x0C,
+	'q': 0x04, 'w': 0x05, 'e': 0x06, 'r': 0x0D,
+	'a': 0x07, 's': 0x08, 'd': 0x09, 'f': 0x0E,
+	'z': 0x0A, 'x': 0x00, 'c': 0x0B, 'v': 0x0F,
+}
+
+var escapeKey = '0'
 
 // poll is the only caller of termbox.PollEvent.
 func (k *TermboxKeypad) poll() {
@@ -63,7 +72,7 @@ func (k *TermboxKeypad) poll() {
 			continue
 		}
 		if event.Ch == escapeKey {
-			k.events <- keyPress{err: ErrQuit}
+			k.send(keyPress{err: ErrQuit})
 			continue
 		}
 		key, ok := keyMap[event.Ch]
@@ -96,14 +105,5 @@ func (k *TermboxKeypad) Pressed(key byte) bool {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return !k.last[key].IsZero() && time.Since(k.last[key]) <= keyHeld
+	return time.Since(k.last[key]) <= keyHeld
 }
-
-var keyMap = map[rune]byte{
-	'1': 0x01, '2': 0x02, '3': 0x03, '4': 0x0C,
-	'q': 0x04, 'w': 0x05, 'e': 0x06, 'r': 0x0D,
-	'a': 0x07, 's': 0x08, 'd': 0x09, 'f': 0x0E,
-	'z': 0x0A, 'x': 0x00, 'c': 0x0B, 'v': 0x0F,
-}
-
-var escapeKey = '0'
