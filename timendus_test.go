@@ -15,34 +15,12 @@ type noKey struct{}
 
 func (noKey) ReadByte() (byte, error) { return 0x10, nil }
 
-// runROM steps until a self-jump (1nnn to the PC) or Fx0A, or until the cap.
-func runROM(rom []byte, seed int) (string, error) {
-	const maxCycles = 100000
-	cpu, err := NewCPU(nil)
-	if err != nil {
-		return "", err
-	}
-	cpu.Keypad = noKey{}
-	if _, err := cpu.LoadBytes(rom); err != nil {
-		return "", err
-	}
-	if seed >= 0 {
-		cpu.Memory[0x1FF] = byte(seed)
-	}
-	for i := 0; i < maxCycles; i++ {
-		pc := cpu.PC
-		op := uint16(cpu.Memory[pc])<<8 | uint16(cpu.Memory[pc+1])
-		if (op&0xF000 == 0x1000 && op&0x0FFF == pc) || op&0xF0FF == 0xF00A {
-			return framebuffer(&cpu.Graphics), nil
-		}
-		if _, err := cpu.Step(); err != nil {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("hit cycle cap")
+// textDisplay records the last frame Draw presented.
+type textDisplay struct {
+	frame string
 }
 
-func framebuffer(g *Graphics) string {
+func (d *textDisplay) Render(g *Graphics) error {
 	var b strings.Builder
 	for y := 0; y < GraphicsHeight; y++ {
 		for x := 0; x < GraphicsWidth; x++ {
@@ -54,7 +32,40 @@ func framebuffer(g *Graphics) string {
 		}
 		b.WriteByte('\n')
 	}
-	return b.String()
+	d.frame = b.String()
+	return nil
+}
+
+// runROM steps until a self-jump (1nnn to the PC) or Fx0A, or until the cap.
+func runROM(rom []byte, seed int) (string, error) {
+	const maxCycles = 100000
+	cpu, err := NewCPU(nil)
+	if err != nil {
+		return "", err
+	}
+	disp := &textDisplay{}
+	cpu.Display = disp
+	cpu.Keypad = noKey{}
+	if _, err := cpu.LoadBytes(rom); err != nil {
+		return "", err
+	}
+	if seed >= 0 {
+		cpu.Memory[0x1FF] = byte(seed)
+	}
+	for i := 0; i < maxCycles; i++ {
+		pc := cpu.PC
+		op := uint16(cpu.Memory[pc])<<8 | uint16(cpu.Memory[pc+1])
+		if (op&0xF000 == 0x1000 && op&0x0FFF == pc) || op&0xF0FF == 0xF00A {
+			if disp.frame == "" {
+				return "", fmt.Errorf("nothing rendered")
+			}
+			return disp.frame, nil
+		}
+		if _, err := cpu.Step(); err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("hit cycle cap")
 }
 
 type romCase struct {
