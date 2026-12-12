@@ -430,9 +430,7 @@ var opcodeTests = map[string][]struct {
 		{
 			0xE19E,
 			func(t *testing.T, c *CPU) {
-				c.Keypad = KeypadFunc(func() (byte, error) {
-					return 0x01, nil
-				})
+				c.Keypad = heldKey(0x01)
 			},
 			func(t *testing.T, c *CPU) {
 				checkHex(t, "PC", c.PC, 0x202)
@@ -443,9 +441,7 @@ var opcodeTests = map[string][]struct {
 			0xE19E,
 			func(t *testing.T, c *CPU) {
 				c.V[0x01] = 0x02
-				c.Keypad = KeypadFunc(func() (byte, error) {
-					return 0x02, nil
-				})
+				c.Keypad = heldKey(0x02)
 			},
 			func(t *testing.T, c *CPU) {
 				checkHex(t, "PC", c.PC, 0x204)
@@ -457,9 +453,7 @@ var opcodeTests = map[string][]struct {
 		{
 			0xE1A1,
 			func(t *testing.T, c *CPU) {
-				c.Keypad = KeypadFunc(func() (byte, error) {
-					return 0x01, nil
-				})
+				c.Keypad = heldKey(0x01)
 			},
 			func(t *testing.T, c *CPU) {
 				checkHex(t, "PC", c.PC, 0x204)
@@ -470,9 +464,7 @@ var opcodeTests = map[string][]struct {
 			0xE1A1,
 			func(t *testing.T, c *CPU) {
 				c.V[0x01] = 0x02
-				c.Keypad = KeypadFunc(func() (byte, error) {
-					return 0x02, nil
-				})
+				c.Keypad = heldKey(0x02)
 			},
 			func(t *testing.T, c *CPU) {
 				checkHex(t, "PC", c.PC, 0x202)
@@ -619,6 +611,24 @@ func TestCPU_Step(t *testing.T) {
 
 	checkHex(t, "PC", c.PC, 0x202)
 }
+
+func TestCPU_HaltOnSelfJump(t *testing.T) {
+	c := newCPU(t)
+	// JP 0x200, the address of this instruction.
+	c.Memory[0x200] = 0x12
+	c.Memory[0x201] = 0x00
+
+	if _, err := c.Step(); err != ErrHalted {
+		t.Fatalf("Step() = %v, want ErrHalted", err)
+	}
+}
+
+// heldKey reports a single CHIP-8 key as down.
+type heldKey byte
+
+func (k heldKey) Pressed(key byte) bool { return byte(k) == key }
+
+func (k heldKey) ReadByte() (byte, error) { return byte(k), nil }
 
 func TestOpcodes(t *testing.T) {
 	for instruction, tests := range opcodeTests {

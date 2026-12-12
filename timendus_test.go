@@ -6,16 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ejholmes/chip8"
 )
 
 // Timendus v4.3 ROMs in testdata/timendus are GPLv3 test data, not linked in.
 
-// noKey returns immediately. 0x10 is not a CHIP-8 key, so every key reads as up.
+// noKey reports every key up. Fx0A ends the run.
 type noKey struct{}
 
-func (noKey) ReadByte() (byte, error) { return 0x10, nil }
+func (noKey) Pressed(byte) bool { return false }
+
+func (noKey) ReadByte() (byte, error) { return 0, chip8.ErrQuit }
 
 // textDisplay records the last frame Draw presented.
 type textDisplay struct {
@@ -38,10 +41,8 @@ func (d *textDisplay) Render(g *chip8.Graphics) error {
 	return nil
 }
 
-// runROM steps until a self-jump (PC unchanged after Step) or after the ROM
-// asks for a key with Fx0A, or until the cap.
+// runROM runs until the program halts on a self-jump or asks for a key.
 func runROM(rom []byte, seed int) (string, error) {
-	const maxCycles = 100000
 	cpu, err := chip8.NewCPU(nil)
 	if err != nil {
 		return "", err
@@ -49,26 +50,23 @@ func runROM(rom []byte, seed int) (string, error) {
 	disp := &textDisplay{}
 	cpu.Display = disp
 	cpu.Keypad = noKey{}
+	clk := make(chan time.Time)
+	close(clk)
+	cpu.Clock = clk
 	if _, err := cpu.LoadBytes(rom); err != nil {
 		return "", err
 	}
 	if seed >= 0 {
 		cpu.Memory[0x1FF] = byte(seed)
 	}
-	for i := 0; i < maxCycles; i++ {
-		pc := cpu.PC
-		op, err := cpu.Step()
-		if err != nil {
-			return "", err
-		}
-		if cpu.PC == pc || op&0xF0FF == 0xF00A {
-			if disp.frame == "" {
-				return "", fmt.Errorf("nothing rendered")
-			}
-			return disp.frame, nil
-		}
+	err = cpu.Run()
+	if err != nil && err != chip8.ErrHalted {
+		return "", err
 	}
-	return "", fmt.Errorf("hit cycle cap")
+	if disp.frame == "" {
+		return "", fmt.Errorf("nothing rendered")
+	}
+	return disp.frame, nil
 }
 
 type romCase struct {
@@ -100,7 +98,7 @@ func TestTimendus(t *testing.T) {
 		{
 			name: "6-keypad.ch8",
 			seed: -1,
-			skip: "Ex9E and ExA1 block waiting for a key event, so a non-blocking keypad that reports no key cannot drive the keypad ROM",
+			skip: "the test keypad holds no keys and Fx0A ends the run, so the keypad ROM needs interactive input",
 		},
 	}
 	for _, rom := range roms {

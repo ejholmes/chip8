@@ -27,6 +27,10 @@ import (
 var (
 	// ErrQuit is returned by Keypads to indicate a shutdown.
 	ErrQuit = errors.New("chip8: shutting down")
+
+	// ErrHalted is returned when a program jumps to the address of the jump
+	// itself. That jump can never make progress, so the program is finished.
+	ErrHalted = errors.New("chip8: halted")
 )
 
 // Sensible defaults
@@ -206,6 +210,8 @@ func (c *CPU) Run() error {
 					return nil
 				}
 
+				// ErrHalted is returned as-is so a finished program is
+				// distinct from a quit.
 				return err
 			}
 		}
@@ -271,6 +277,11 @@ func (c *CPU) Dispatch(op uint16) error {
 		// Jump to location nnn.
 		//
 		// The interpreter sets the program counter to nnn.
+		// decodeOp does not advance PC, so c.PC is still this instruction.
+
+		if op&0x0FFF == c.PC {
+			return ErrHalted
+		}
 
 		c.PC = op & 0x0FFF
 
@@ -663,13 +674,7 @@ func (c *CPU) Dispatch(op uint16) error {
 			// is increased by 2.
 
 			c.PC += 2
-
-			b, err := c.getKey()
-			if err != nil {
-				return err
-			}
-
-			if c.V[x] == b {
+			if c.keypad().Pressed(c.V[x]) {
 				c.PC += 2
 			}
 
@@ -685,13 +690,7 @@ func (c *CPU) Dispatch(op uint16) error {
 			// is increased by 2.
 
 			c.PC += 2
-
-			b, err := c.getKey()
-			if err != nil {
-				return err
-			}
-
-			if c.V[x] != b {
+			if !c.keypad().Pressed(c.V[x]) {
 				c.PC += 2
 			}
 

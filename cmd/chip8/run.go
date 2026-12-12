@@ -77,12 +77,33 @@ func runRun(c *cli.Context) error {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	stopped := make(chan struct{})
 	go func() {
 		<-sig
 		cpu.Stop()
+		close(stopped)
 	}()
 
 	// Run it.
 	err = cpu.Run()
-	return err
+	if err != chip8.ErrHalted {
+		return err
+	}
+
+	// Leave the final screen up until escape or an interrupt.
+	quit := make(chan struct{})
+	go func() {
+		for {
+			_, err := k.ReadByte()
+			if err == chip8.ErrQuit {
+				close(quit)
+				return
+			}
+		}
+	}()
+	select {
+	case <-quit:
+	case <-stopped:
+	}
+	return nil
 }
