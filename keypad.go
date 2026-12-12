@@ -7,35 +7,52 @@ package chip8
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/nsf/termbox-go"
 )
 
 // Keypad represents a CHIP-8 Keypad.
 type Keypad interface {
+	// Pressed reports whether key is currently down. It must not block.
+	Pressed(key byte) bool
+
 	// ReadByte waits for input on the keyboard and returns the key that was
 	// pressed.
 	ReadByte() (byte, error)
 }
 
-// Keypad func can be used to wrap a function that returns a byte as a Keypad.
-type KeypadFunc func() (byte, error)
+// keyHeld is how long Pressed stays true. Terminals only send key-down and repeats.
+const keyHeld = 100 * time.Millisecond
 
-func (f KeypadFunc) ReadByte() (byte, error) {
-	return f()
+type nullKeypad struct{}
+
+func (nullKeypad) Pressed(byte) bool { return false }
+
+func (nullKeypad) ReadByte() (byte, error) {
+	return 0x00, errors.New("null keypad not usable")
 }
 
-// NullKeypad is a Keypad that just returns an error.
-var NullKeypad = KeypadFunc(func() (byte, error) {
-	return 0x00, errors.New("null keypad not usable")
-})
+// NullKeypad is a Keypad that reports no keys and returns an error from ReadByte.
+var NullKeypad Keypad = nullKeypad{}
 
-// TermboxKeypad is a Keypad implementation that maps keys from a standard
-// keyboard to the CHIP-8 keyboard and uses termbox to poll for events.
-type TermboxKeypad struct{}
+// TermboxKeypad maps a terminal keyboard onto the CHIP-8 keypad.
+type TermboxKeypad struct {
+	mu     sync.Mutex
+	last   [16]time.Time
+	events chan keyPress
+}
+
+type keyPress struct {
+	key byte
+	err error
+}
 
 func NewTermboxKeypad() *TermboxKeypad {
-	return &TermboxKeypad{}
+	k := &TermboxKeypad{events: make(chan keyPress)}
+	go k.poll()
+	return k
 }
 
 var keyMap = map[rune]byte{
@@ -47,18 +64,46 @@ var keyMap = map[rune]byte{
 
 var escapeKey = '0'
 
-// Get waits for a keypress.
+// poll is the only caller of termbox.PollEvent.
+func (k *TermboxKeypad) poll() {
+	for {
+		event := termbox.PollEvent()
+		if event.Type != termbox.EventKey {
+			continue
+		}
+		if event.Ch == escapeKey {
+			k.send(keyPress{err: ErrQuit})
+			continue
+		}
+		key, ok := keyMap[event.Ch]
+		if !ok {
+			k.send(keyPress{err: fmt.Errorf("unknown key: %v", event.Ch)})
+			continue
+		}
+		k.mu.Lock()
+		k.last[key] = time.Now()
+		k.mu.Unlock()
+		k.send(keyPress{key: key})
+	}
+}
+
+func (k *TermboxKeypad) send(ev keyPress) {
+	select {
+	case k.events <- ev:
+	default:
+	}
+}
+
 func (k *TermboxKeypad) ReadByte() (byte, error) {
-	event := termbox.PollEvent()
+	ev := <-k.events
+	return ev.key, ev.err
+}
 
-	// When the escape key is pressed, exit.
-	if event.Ch == escapeKey {
-		return 0x00, ErrQuit
+func (k *TermboxKeypad) Pressed(key byte) bool {
+	if key >= 16 {
+		return false
 	}
-
-	key, ok := keyMap[event.Ch]
-	if !ok {
-		return 0x00, fmt.Errorf("unknown key: %v", event.Ch)
-	}
-	return key, nil
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return time.Since(k.last[key]) <= keyHeld
 }
