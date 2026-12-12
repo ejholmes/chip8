@@ -129,6 +129,10 @@ type CPU struct {
 	// zero value is the DefaultLogger.
 	Logger *log.Logger
 
+	// randByte returns a random value between 0 and 255 for Cxkk. NewCPU
+	// sets the default. Tests replace it.
+	randByte func() byte
+
 	// channel used to indicate a shutdown.
 	stop chan struct{}
 }
@@ -145,10 +149,11 @@ func NewCPU(options *Options) (*CPU, error) {
 	}
 
 	c := &CPU{
-		PC:    0x200,
-		Clock: time.Tick(time.Second / options.ClockSpeed),
-		Timer: time.Tick(time.Second / 60),
-		stop:  make(chan struct{}),
+		PC:       0x200,
+		Clock:    time.Tick(time.Second / options.ClockSpeed),
+		Timer:    time.Tick(time.Second / 60),
+		stop:     make(chan struct{}),
+		randByte: defaultRandByte,
 	}
 
 	return c, c.init()
@@ -626,7 +631,7 @@ func (c *CPU) Dispatch(op uint16) error {
 		x := (op & 0x0F00) >> 8
 		kk := byte(op)
 
-		c.V[x] = kk + randByte()
+		c.V[x] = kk & c.randByte()
 
 		c.PC += 2
 
@@ -910,7 +915,7 @@ func (e *UnknownOpcode) Error() string {
 	return fmt.Sprintf("chip8: unknown opcode: 0x%04X", e.Opcode)
 }
 
-// randByte returns a random value between 0 and 255.
-var randByte = func() byte {
+// defaultRandByte returns a random value between 0 and 255.
+func defaultRandByte() byte {
 	return byte(rand.New(rand.NewSource(time.Now().UnixNano())).Intn(255))
 }

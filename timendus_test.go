@@ -108,11 +108,7 @@ func TestTimendus(t *testing.T) {
 	roms := []romCase{
 		{name: "1-chip8-logo.ch8", seed: -1},
 		{name: "2-ibm-logo.ch8", seed: -1},
-		{
-			name:    "3-corax+.ch8",
-			seed:    -1,
-			failure: "CX shows a cross because Cxkk adds the random byte instead of ANDing it with kk",
-		},
+		{name: "3-corax+.ch8", seed: -1},
 		{
 			name:    "4-flags.ch8",
 			seed:    -1,
