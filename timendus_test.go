@@ -1,4 +1,4 @@
-package chip8
+package chip8_test
 
 import (
 	"fmt"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ejholmes/chip8"
 )
 
 // Timendus v4.3 ROMs in testdata/timendus are GPLv3 test data, not linked in.
@@ -20,11 +22,11 @@ type textDisplay struct {
 	frame string
 }
 
-func (d *textDisplay) Render(g *Graphics) error {
+func (d *textDisplay) Render(g *chip8.Graphics) error {
 	var b strings.Builder
-	for y := 0; y < GraphicsHeight; y++ {
-		for x := 0; x < GraphicsWidth; x++ {
-			if g.Pixels[y*GraphicsWidth+x] != 0 {
+	for y := 0; y < chip8.GraphicsHeight; y++ {
+		for x := 0; x < chip8.GraphicsWidth; x++ {
+			if g.Pixels[y*chip8.GraphicsWidth+x] != 0 {
 				b.WriteByte('#')
 			} else {
 				b.WriteByte('.')
@@ -39,7 +41,7 @@ func (d *textDisplay) Render(g *Graphics) error {
 // runROM steps until a self-jump (1nnn to the PC) or Fx0A, or until the cap.
 func runROM(rom []byte, seed int) (string, error) {
 	const maxCycles = 100000
-	cpu, err := NewCPU(nil)
+	cpu, err := chip8.NewCPU(nil)
 	if err != nil {
 		return "", err
 	}
