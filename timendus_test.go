@@ -15,9 +15,8 @@ import (
 // ROMs live in testdata/timendus. They are unmodified GPLv3 test data from
 // Timendus chip8-test-suite v4.3 and are not linked into the emulator.
 
-// updateGoldens rewrites testdata/golden for ROMs that match the passing
-// screen. Known failures are left alone so a broken framebuffer cannot
-// replace the passing golden.
+// updateGoldens rewrites a golden only after the run matches it, or when
+// the file does not exist yet. A mismatch is never written back.
 var updateGoldens = flag.Bool("update", false, "rewrite golden screens for passing Timendus ROMs")
 
 // noKey reports that nothing is pressed. Ex9E/ExA1 block inside ReadByte, so
@@ -27,15 +26,16 @@ type noKey struct{}
 
 func (noKey) ReadByte() (byte, error) { return 0x10, nil }
 
-// runHeadless steps rom until the 64x32 framebuffer has held a non-blank
-// image, or until maxCycles. Pixels are read directly: EachPixel skips column
-// 63 and row 31. The cap also bounds unknown 8xyN opcodes, which do not
-// advance PC and would otherwise spin forever.
+// runHeadless steps rom until it is finished, or until maxCycles.
+// Finished means the PC sits on a self-jump (1nnn targeting its own
+// address) or on Fx0A, which waits for a key. A quiet framebuffer is not
+// finished: Corax+'s CX loop draws nothing for more than a thousand
+// instructions. Pixels are read directly: EachPixel skips column 63 and
+// row 31. An opcode that never advances PC, such as an unknown 8xyN, is
+// not a self-jump; that spin stops without counting as finished. The
+// cycle cap is the timeout for a ROM that never reaches either end.
 func runHeadless(rom []byte, seed int) (screen string, settled bool) {
-	const (
-		maxCycles = 100000
-		settleFor = 48
-	)
+	const maxCycles = 100000
 	cpu, err := NewCPU(nil)
 	if err != nil {
 		return "", false
@@ -48,36 +48,33 @@ func runHeadless(rom []byte, seed int) (screen string, settled bool) {
 		cpu.Memory[0x1FF] = byte(seed)
 	}
 
-	prev := ""
-	stable := 0
 	stuck := 0
 	for i := 0; i < maxCycles; i++ {
 		pc := cpu.PC
+		if int(pc) >= len(cpu.Memory)-1 {
+			return framebuffer(&cpu.Graphics), false
+		}
+		op := uint16(cpu.Memory[pc])<<8 | uint16(cpu.Memory[pc+1])
+		if op&0xF000 == 0x1000 && op&0x0FFF == pc {
+			return framebuffer(&cpu.Graphics), true
+		}
+		if op&0xF0FF == 0xF00A {
+			return framebuffer(&cpu.Graphics), true
+		}
 		if _, err := cpu.Step(); err != nil {
 			return framebuffer(&cpu.Graphics), false
 		}
 		if cpu.PC == pc {
 			stuck++
+			// Unknown 8xyN leaves PC in place. Stop rather than burn the cap.
+			if stuck >= 64 {
+				return framebuffer(&cpu.Graphics), false
+			}
 		} else {
 			stuck = 0
 		}
-		cur := framebuffer(&cpu.Graphics)
-		if cur == prev {
-			stable++
-		} else {
-			stable = 0
-			prev = cur
-		}
-		// A picture that holds is the result. A PC that never moves and
-		// never draws is the unknown-opcode spin; stop there too.
-		if stable >= settleFor && strings.Contains(cur, "#") {
-			return cur, true
-		}
-		if stuck >= settleFor {
-			return cur, false
-		}
 	}
-	return prev, false
+	return framebuffer(&cpu.Graphics), false
 }
 
 func framebuffer(g *Graphics) string {
@@ -105,16 +102,18 @@ type timendusROM struct {
 }
 
 func TestTimendus(t *testing.T) {
-	// Opcode tests pin randByte to 0x01. Restore a deterministic 0..254
-	// sequence so Cxkk is judged on kk+rand, matching Intn(255), not on that stub.
+	// Opcode tests pin randByte to 0x01. Corax+ calls random 0xA5 then
+	// random 0x5A, up to 64 times. Two samples per mask are enough when
+	// each bit of the mask is both set and clear: 0xFF then 0x00.
+	// Odd values 1,3,…,127 never set bit 7 and never clear bit 0, so a
+	// correct AND would still fail the CX check.
 	prevRand := randByte
-	var n byte
+	seq := []byte{0xFF, 0xFF, 0x00, 0x00}
+	var n int
 	randByte = func() byte {
+		b := seq[n%len(seq)]
 		n++
-		if n == 255 {
-			n = 0
-		}
-		return n
+		return b
 	}
 	t.Cleanup(func() { randByte = prevRand })
 
@@ -133,7 +132,7 @@ func TestTimendus(t *testing.T) {
 			name:    "3-corax+.ch8",
 			sum:     "e6f5cf81effc785f9e1dc85f398094269b2f85ad6abeee0b3c32fb4503086482",
 			seed:    -1,
-			failure: "DT shows a cross because the delay timer counts down every instruction, and CX shows a cross because Cxkk stores kk+rand instead of rand&kk (randByte uses Intn(255))",
+			failure: "DT shows a cross because the delay timer counts down every instruction, and CX shows a cross because Cxkk stores kk+rand instead of rand&kk",
 		},
 		{
 			name:    "4-flags.ch8",
@@ -167,23 +166,27 @@ func TestTimendus(t *testing.T) {
 			}
 			got, settled := runHeadless(prog, rom.seed)
 			if !settled {
-				t.Fatalf("framebuffer did not settle within the cycle cap")
+				t.Fatalf("ROM did not finish within the cycle cap")
 			}
 			path := filepath.Join("testdata", "golden", strings.TrimSuffix(rom.name, ".ch8")+".txt")
-			if *updateGoldens && rom.failure == "" {
+			want, err := os.ReadFile(path)
+			missing := os.IsNotExist(err)
+			if err != nil && !missing {
+				t.Fatalf("golden %s: %v", path, err)
+			}
+			match := !missing && got == string(want)
+			// Rewrite only after the existing golden matches, or when there
+			// is no golden yet. A mismatch must not replace a passing screen.
+			if *updateGoldens && rom.failure == "" && (match || missing) {
 				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
 				}
+				if missing {
+					return
+				}
 			}
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("golden %s: %v", path, err)
-			}
-			if got == string(want) {
+			if match {
 				return
-			}
-			if *updateGoldens && rom.failure != "" {
-				t.Logf("not rewriting %s from a failing screen", path)
 			}
 			if rom.failure != "" {
 				t.Skip(rom.failure)
